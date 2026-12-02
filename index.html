@@ -84,8 +84,8 @@
 
       const STORAGE_KEY = 'dept_24x7_attendance_v1';
       const CLOUD_URL_KEY = 'dept_24x7_cloud_url_v1';
-      // Optional: paste your Firebase Realtime Database URL here if hosting without ?db= query param
-      const DEFAULT_CLOUD_DB_URL = '';
+      // Pre-configured Firebase Realtime Database URL so all staff auto-connect from the clean link
+      const DEFAULT_CLOUD_DB_URL = 'https://elfrms-attendance-app-default-rtdb.asia-southeast1.firebasedatabase.app';
 
       // Shift definitions: working day vs holiday
       const SHIFTS = {
@@ -282,21 +282,41 @@
         };
       }
 
+      function normalizeDb(data) {
+        const d = (data && typeof data === 'object') ? data : {};
+        d.departmentName = d.departmentName || '24×7 Operations Dept';
+        d.appHeader = d.appHeader || '24×7 Attendance & Shift Timetable';
+        d.adminPin = d.adminPin ? String(d.adminPin) : '0000';
+        // Firebase Realtime DB drops empty arrays/objects, so always restore defaults safely
+        d.staff = Array.isArray(d.staff) ? d.staff.filter(Boolean) : (d.staff && typeof d.staff === 'object' ? Object.values(d.staff).filter(Boolean) : []);
+        d.holidays = (d.holidays && typeof d.holidays === 'object') ? d.holidays : {};
+        d.records = (d.records && typeof d.records === 'object') ? d.records : {};
+        d.leaves = Array.isArray(d.leaves) ? d.leaves.filter(Boolean) : (d.leaves && typeof d.leaves === 'object' ? Object.values(d.leaves).filter(Boolean) : []);
+        d.messages = Array.isArray(d.messages) ? d.messages.filter(Boolean) : (d.messages && typeof d.messages === 'object' ? Object.values(d.messages).filter(Boolean) : []);
+        d.locks = (d.locks && typeof d.locks === 'object') ? d.locks : {};
+        d.locks.globalLock = Boolean(d.locks.globalLock);
+        d.locks.attendanceLock = Boolean(d.locks.attendanceLock);
+        d.locks.shiftEditLock = Boolean(d.locks.shiftEditLock);
+        d.locks.leaveLock = Boolean(d.locks.leaveLock);
+        d.locks.pastDatesLock = Boolean(d.locks.pastDatesLock);
+        d.locks.lockedDates = (d.locks.lockedDates && typeof d.locks.lockedDates === 'object') ? d.locks.lockedDates : {};
+        d.lastUpdated = Number(d.lastUpdated || Date.now());
+        return d;
+      }
+
       function loadData() {
         try {
           const raw = localStorage.getItem(STORAGE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw);
-            if (parsed && Array.isArray(parsed.staff) && parsed.locks) {
-              if (!Array.isArray(parsed.messages)) parsed.messages = [];
-              if (!parsed.appHeader) parsed.appHeader = '24×7 Attendance & Shift Timetable';
-              return parsed;
+            if (parsed && parsed.locks) {
+              return normalizeDb(parsed);
             }
           }
         } catch (e) {
           // Fallback to in-memory data if localStorage is blocked
         }
-        return buildInitialData();
+        return normalizeDb(buildInitialData());
       }
 
       let db = loadData();
@@ -361,10 +381,11 @@
         try {
           const base = window.location.href.split('?')[0].split('#')[0];
           if (/^https?:\/\//i.test(base)) {
+            if (cloud.url === normalizeCloudUrl(DEFAULT_CLOUD_DB_URL)) return base;
             return `${base}?db=${encodeURIComponent(cloud.url)}`;
           }
         } catch (e) {}
-        return `https://YOUR-SITE-NAME.netlify.app/?db=${encodeURIComponent(cloud.url)}`;
+        return `https://arjunmanoj8431-png.github.io/ELFRMS_ATTENDANCE/`;
       }
 
       function copyTextSafe(text) {
@@ -446,13 +467,12 @@
           const res = await fetch(`${cloud.url}/dept_roster.json`);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const remote = await res.json();
-          if (remote && Array.isArray(remote.staff) && remote.locks) {
-            if (!Array.isArray(remote.messages)) remote.messages = [];
-            if (!remote.appHeader) remote.appHeader = '24×7 Attendance & Shift Timetable';
-            const remoteTs = Number(remote.lastUpdated || 0);
+          if (remote && typeof remote === 'object' && (remote.locks || remote.staff || remote.adminPin)) {
+            const cleanRemote = normalizeDb(remote);
+            const remoteTs = Number(cleanRemote.lastUpdated || 0);
             const localTs = Number(db.lastUpdated || 0);
             if (forceRender || remoteTs > localTs) {
-              db = remote;
+              db = cleanRemote;
               try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); } catch (e) {}
               cloud.status = 'SYNCED';
               cloud.lastSyncTime = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -2632,18 +2652,32 @@
             render();
           });
         });
+        function updatePinDotsFast() {
+          document.querySelectorAll('.pin-dot').forEach((dot, i) => {
+            if (ui.pinInput.length > i) {
+              dot.classList.add('filled', 'bg-blue-700', 'border-blue-700');
+              dot.classList.remove('bg-white', 'border-slate-300');
+            } else {
+              dot.classList.remove('filled', 'bg-blue-700', 'border-blue-700');
+              dot.classList.add('bg-white', 'border-slate-300');
+            }
+          });
+        }
         document.querySelectorAll('[data-pin-key]').forEach(btn => {
           btn.addEventListener('click', () => {
             if (ui.pinInput.length < 4) {
               ui.pinInput += btn.dataset.pinKey;
-              render();
+              updatePinDotsFast();
+              if (ui.pinInput.length === 4) {
+                setTimeout(handleLogin, 80);
+              }
             }
           });
         });
         const pinClear = document.getElementById('btn-pin-clear');
-        if (pinClear) pinClear.addEventListener('click', () => { ui.pinInput = ''; render(); });
+        if (pinClear) pinClear.addEventListener('click', () => { ui.pinInput = ''; updatePinDotsFast(); });
         const pinBack = document.getElementById('btn-pin-back');
-        if (pinBack) pinBack.addEventListener('click', () => { ui.pinInput = ui.pinInput.slice(0, -1); render(); });
+        if (pinBack) pinBack.addEventListener('click', () => { ui.pinInput = ui.pinInput.slice(0, -1); updatePinDotsFast(); });
         const toggleHints = document.getElementById('btn-toggle-demo-pins');
         if (toggleHints) toggleHints.addEventListener('click', () => { ui.showDemoPins = !ui.showDemoPins; render(); });
 
@@ -3326,15 +3360,27 @@
         }
       }
 
-      // Keyboard PIN support on login screen
+      // Keyboard PIN support on login screen (fast DOM update)
       document.addEventListener('keydown', (e) => {
         if (ui.session) return;
+        const dots = document.querySelectorAll('.pin-dot');
         if (e.key >= '0' && e.key <= '9' && ui.pinInput.length < 4) {
           ui.pinInput += e.key;
-          render();
+          dots.forEach((dot, i) => {
+            if (ui.pinInput.length > i) {
+              dot.classList.add('filled', 'bg-blue-700', 'border-blue-700');
+              dot.classList.remove('bg-white', 'border-slate-300');
+            }
+          });
+          if (ui.pinInput.length === 4) setTimeout(handleLogin, 80);
         } else if (e.key === 'Backspace') {
           ui.pinInput = ui.pinInput.slice(0, -1);
-          render();
+          dots.forEach((dot, i) => {
+            if (ui.pinInput.length <= i) {
+              dot.classList.remove('filled', 'bg-blue-700', 'border-blue-700');
+              dot.classList.add('bg-white', 'border-slate-300');
+            }
+          });
         } else if (e.key === 'Enter' && ui.pinInput.length === 4) {
           handleLogin();
         }
